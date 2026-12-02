@@ -12,7 +12,7 @@ ghi đè. Ở đây mở rộng ý tưởng đó sang loại sản phẩm và lo
 """
 import re
 
-from .product_search import strip_accents, tokens
+from .product_search import nhan_dien_thuong_hieu, strip_accents, tokens
 
 # Câu nối tiếp ("còn loại nào khác", "rẻ hơn nữa") gần như không còn từ mang
 # nội dung sau khi bỏ từ đệm. Từ ngưỡng này trở xuống thì coi là câu nói tiếp.
@@ -125,6 +125,11 @@ def detect(text):
     skin = _best_match(plain, _SKIN_PATTERNS)
     if skin:
         found["skin_type"] = skin
+    # Tên hãng lấy từ CSDL chứ không liệt kê sẵn ở đây, để thêm hãng mới vào
+    # kho là chatbot nhận ra ngay.
+    hang = nhan_dien_thuong_hieu(text)
+    if hang:
+        found["brand"] = hang
     return found
 
 
@@ -143,6 +148,11 @@ def accumulate(history, message):
     product = slots.get("product_type")
     if product is not None and product not in SKIN_TYPE_APPLIES_TO:
         slots.pop("skin_type", None)
+
+    # Đổi sang loại sản phẩm khác mà không nhắc hãng nào thì thôi bám hãng cũ,
+    # nếu không hỏi "kem chống nắng" sau khi hỏi "son CLIO" sẽ ra danh sách rỗng.
+    if "product_type" in detected_now and "brand" not in detected_now:
+        slots.pop("brand", None)
 
     return slots, detected_now
 
@@ -163,11 +173,25 @@ def should_carry(message, detected_now, budget_in_message):
 def build_query(slots, message):
     """Câu tìm kiếm = tiêu chí tích luỹ + nguyên văn câu hiện tại.
 
-    Giữ lại nguyên văn để không mất những từ khoá nằm ngoài hai bảng trên,
+    Giữ lại nguyên văn để không mất những từ khoá nằm ngoài các bảng trên,
     ví dụ tên thương hiệu khách vừa nhắc ("của Cerave").
+
+    `concern` và `ingredient` chỉ có khi Gemini rút được (xem chat_extract);
+    từ điển không bóc được hai thứ này.
     """
-    parts = [slots.get("product_type"), slots.get("skin_type"), message]
+    parts = [
+        slots.get("product_type"),
+        slots.get("skin_type"),
+        slots.get("concern"),
+        slots.get("ingredient"),
+        message,
+    ]
     return " ".join(p for p in parts if p)
+
+
+def brand_hint(slots):
+    """Thương hiệu khách nêu đích danh — dùng để LỌC, không phải xếp hạng."""
+    return slots.get("brand") or None
 
 
 def category_hint(slots):
@@ -181,7 +205,13 @@ def _money(amount):
 
 def describe(slots, budget=None):
     """Mô tả tiêu chí thành danh sách nhãn ngắn, dùng cho cả khách lẫn Gemini."""
-    labels = [slots.get("product_type"), slots.get("skin_type")]
+    labels = [
+        slots.get("product_type"),
+        slots.get("skin_type"),
+        slots.get("concern"),
+        slots.get("ingredient"),
+        slots.get("brand"),
+    ]
     labels = [x for x in labels if x]
 
     if budget:

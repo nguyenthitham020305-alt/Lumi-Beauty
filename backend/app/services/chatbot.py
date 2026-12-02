@@ -4,8 +4,8 @@ import time
 from flask import current_app
 from pydantic import BaseModel
 
-from . import chat_context
-from .product_search import DEFAULT_LIMIT, find_candidates, parse_budget
+from . import chat_context, chat_extract
+from .product_search import DEFAULT_LIMIT, find_candidates, parse_budget, strip_accents
 
 log = logging.getLogger(__name__)
 
@@ -18,6 +18,10 @@ RETRY_DELAY_SEC = 1.5
 # Chỉ đọc lại 6 lượt gần nhất làm ngữ cảnh, giữ token trong tầm kiểm soát
 CONTEXT_TURNS = 6
 MAX_RECOMMENDATIONS = 4
+# So san pham hut ngan sach duoc bo sung vao danh sach khi trong tam gia khong
+# co dung loai khach can. Chatbot can CAI GI DO de noi "re nhat la X, hon ngan
+# sach mot chut" - loc gia cung lam no khong biet mon do do ton tai.
+SO_GOI_Y_HUT_NGAN_SACH = 2
 
 SYSTEM_PROMPT = """Bạn là Lumi, chuyên viên tư vấn mỹ phẩm của cửa hàng LUMI Beauty.
 - Trả lời bằng tiếng Việt, thân thiện, ngắn gọn (tối đa khoảng 120 từ), xưng "Lumi", gọi khách là "bạn".
@@ -29,6 +33,9 @@ SYSTEM_PROMPT = """Bạn là Lumi, chuyên viên tư vấn mỹ phẩm của c�
 - Nếu sản phẩm trong danh sách KHÔNG khớp đủ tiêu chí đó, phải nói rõ tiêu chí nào chưa đáp ứng
   TRƯỚC khi gợi ý, ví dụ: "Lumi chưa có kem chống nắng ghi riêng cho da khô, bạn tham khảo loại
   cho da nhạy cảm này nhé". Tuyệt đối không lặng lẽ đưa sản phẩm khác loại như thể đã khớp.
+- Nếu sản phẩm phù hợp nhất lại ĐẮT HƠN ngân sách khách nêu, cứ gợi ý nhưng phải
+  nói rõ chênh bao nhiêu, ví dụ: "rẻ nhất Lumi có là 309.000đ, hơn mức bạn muốn
+  khoảng 9.000đ". Tuyệt đối không im lặng đưa hàng vượt giá.
 - Phân biệt rõ "chưa có" với "đang hết hàng": nếu trong danh sách CÓ sản phẩm khớp tiêu chí
   nhưng ghi "hết hàng", phải nói là đang hết hàng (và vẫn được nêu tên nó), không được nói
   là cửa hàng chưa có loại đó.
@@ -95,6 +102,23 @@ def answer(message, history):
     # khô, chứ không phải mọi thứ hợp da khô.
     slots, detected_now = chat_context.accumulate(history, message)
     use_context = chat_context.should_carry(message, detected_now, budget_in_message)
+
+    # Nhờ Gemini đọc lại câu hỏi để bắt những thứ từ điển không bóc được: mô tả
+    # triệu chứng ("khô và bong tróc"), lỗi chính tả ("kem chong nag"), thành
+    # phần ("vitamin C"), thương hiệu. Gemini hỏng thì `tieu_chi` là None và
+    # mọi thứ chạy y như cũ bằng từ điển.
+    tieu_chi = chat_extract.rut_tieu_chi(message, history)
+    if tieu_chi is not None:
+        if tieu_chi.is_off_topic:
+            use_context = False
+        else:
+            use_context = True
+            # Gemini đã nhìn cả hội thoại nên tiêu chí nó trả về là bản đầy đủ;
+            # từ điển chỉ bù vào những ô Gemini để trống.
+            slots = {**slots, **chat_extract.thanh_slots(tieu_chi)}
+            if not budget_in_message and (tieu_chi.budget_min or tieu_chi.budget_max):
+                budget = (tieu_chi.budget_min or None, tieu_chi.budget_max or None)
+
     if not use_context:
         # Câu lạc đề ("bán máy bay không") có đủ từ của riêng nó mà không nêu
         # tiêu chí nào -> bỏ ngữ cảnh cũ, nếu không sẽ gợi ý mỹ phẩm cho nó.
@@ -105,6 +129,8 @@ def answer(message, history):
         limit=DEFAULT_LIMIT,
         budget=budget,
         category_hint=chat_context.category_hint(slots),
+        brand_hint=chat_context.brand_hint(slots),
+        type_phrase=slots.get("product_type"),
     )
 
     # Lưới an toàn: câu nối tiếp ngắn mà ghép tiêu chí vẫn không ra gì
@@ -112,6 +138,49 @@ def answer(message, history):
     if not candidates and use_context and last_user_msgs:
         candidates = find_candidates(
             " ".join([*last_user_msgs, message]),
+            limit=DEFAULT_LIMIT,
+            budget=budget,
+            category_hint=chat_context.category_hint(slots),
+        )
+
+    # Trong tầm giá không có đúng loại khách hỏi -> bổ sung vài món sát ngưỡng.
+    # Cửa hàng không có serum vitamin C dưới 300k, rẻ nhất 309k: thà cho khách
+    # biết "hơn ngân sách 9 nghìn" còn hơn đưa sữa rửa mặt chẳng liên quan.
+    loai = slots.get("product_type")
+    if loai and budget and budget[1]:
+        # Phải khớp ĐỒNG THỜI loại sản phẩm VÀ thành phần khách nêu. Kiểm mỗi
+        # loại là quá lỏng: khách hỏi "serum vitamin C" mà trong tầm giá có
+        # "Serum Hoa Hồng" thì hệ thống tưởng đã tìm được, không thèm tìm tiếp.
+        bat_buoc = [loai]
+        tp = slots.get("ingredient", "")
+        # Ràng buộc phủ định ("không cồn") không bao giờ nằm trong tên sản phẩm
+        if tp and not strip_accents(tp).lower().startswith("khong"):
+            bat_buoc.append(tp)
+        can = [strip_accents(x).lower() for x in bat_buoc]
+
+        da_du = any(
+            all(x in strip_accents(p.name).lower() for x in can)
+            for p, _ in candidates
+        )
+        if not da_du:
+            them = find_candidates(
+                chat_context.build_query(slots, message),
+                limit=SO_GOI_Y_HUT_NGAN_SACH,
+                budget=(budget[0], None),          # bỏ trần giá
+                category_hint=chat_context.category_hint(slots),
+                brand_hint=chat_context.brand_hint(slots),
+                type_phrase=loai,
+            )
+            co_san = {p.product_id for p, _ in candidates}
+            them = [(p, sc) for p, sc in them if p.product_id not in co_san]
+            if them:
+                candidates = (them + candidates)[:DEFAULT_LIMIT]
+
+    # Lọc theo thương hiệu mà không ra gì: có thể Gemini nghe nhầm tên hãng.
+    # Thử lại không lọc còn hơn trả về rỗng.
+    if not candidates and chat_context.brand_hint(slots):
+        candidates = find_candidates(
+            chat_context.build_query(slots, message),
             limit=DEFAULT_LIMIT,
             budget=budget,
             category_hint=chat_context.category_hint(slots),

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="1070" viewBox="0 0 1640 1070" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="mui" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5F6368"/>
+    </marker>
+    <marker id="muiXanh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1A73E8"/>
+    </marker>
+    <marker id="muiCam" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#E8710A"/>
+    </marker>
+  </defs>
+
+  <rect width="1640" height="1070" fill="#FFFFFF"/>
+
+  <!-- Tieu de -->
+  <text x="40" y="52" font-size="30" font-weight="700" fill="#202124">Kiến trúc RAG của chatbot tư vấn — LUMI Beauty</text>
+  <text x="40" y="84" font-size="16" fill="#5F6368">Retrieval-Augmented Generation với truy hồi từ khoá (lexical retrieval) trên CSDL quan hệ — không dùng vector embedding</text>
+
+  <!-- Khung backend -->
+  <rect x="34" y="206" width="972" height="738" rx="14" fill="#F8F9FA" stroke="#DADCE0" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="50" y="228" font-size="14" font-weight="700" fill="#80868B" letter-spacing="1">BACKEND — FLASK  ·  backend/app/services/</text>
+
+  <!-- A. Khach hang -->
+  <rect x="70" y="112" width="900" height="68" rx="10" fill="#E8F0FE" stroke="#1A73E8" stroke-width="2"/>
+  <text x="520" y="142" font-size="19" font-weight="700" fill="#174EA6" text-anchor="middle">KHÁCH HÀNG — khung chat trên giao diện React</text>
+  <text x="520" y="166" font-size="14.5" fill="#1A73E8" text-anchor="middle">gửi đi: câu hỏi hiện tại + lịch sử hội thoại trong phiên  (bắt buộc đã đăng nhập)</text>
+  <line x1="520" y1="180" x2="520" y2="230" stroke="#5F6368" stroke-width="2.5" marker-end="url(#mui)"/>
+
+  <!-- B. Hieu cau hoi -->
+  <rect x="70" y="232" width="900" height="194" rx="10" fill="#FFFFFF" stroke="#F9AB00" stroke-width="2"/>
+  <path d="M70 242 a10 10 0 0 1 10 -10 h880 a10 10 0 0 1 10 10 v24 h-900 z" fill="#FEF7E0"/>
+  <text x="90" y="256" font-size="18" font-weight="700" fill="#A06A00">BƯỚC 1 — HIỂU CÂU HỎI (chat_context.py + chat_extract.py)</text>
+
+  <text x="92" y="296" font-size="15.5" fill="#202124"><tspan font-weight="700">Từ điển tiêu chí</tspan> — tích luỹ qua các lượt chat:</text>
+  <text x="92" y="320" font-size="15" fill="#3C4043">loại sản phẩm (16 nhóm) · loại da (8 nhóm) · thương hiệu (183 hãng đọc từ CSDL) · ngân sách</text>
+  <text x="92" y="356" font-size="15.5" fill="#202124"><tspan font-weight="700">Gemini lần 1</tspan> — trả về JSON theo khuôn cố định (Pydantic schema, temperature 0):</text>
+  <text x="92" y="380" font-size="15" fill="#3C4043">sửa lỗi chính tả · hiểu mô tả triệu chứng · bắt thành phần, công dụng · nhận diện câu lạc đề</text>
+  <text x="92" y="406" font-size="14" fill="#80868B" font-style="italic">Ví dụ: "kem chong nag cho da kho"  →  {loại: kem chống nắng, da: khô}</text>
+
+  <line x1="520" y1="426" x2="520" y2="474" stroke="#5F6368" stroke-width="2.5" marker-end="url(#mui)"/>
+
+  <!-- C. Truy hoi -->
+  <rect x="70" y="476" width="900" height="216" rx="10" fill="#FFFFFF" stroke="#1E8E3E" stroke-width="2"/>
+  <path d="M70 486 a10 10 0 0 1 10 -10 h880 a10 10 0 0 1 10 10 v24 h-900 z" fill="#E6F4EA"/>
+  <text x="90" y="500" font-size="18" font-weight="700" fill="#145C2A">BƯỚC 2 — TRUY HỒI (product_search.py)</text>
+  <rect x="770" y="482" width="186" height="22" rx="11" fill="#1E8E3E"/>
+  <text x="863" y="497" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="1">R · RETRIEVAL</text>
+
+  <text x="92" y="540" font-size="15.5" fill="#202124"><tspan font-weight="700">a.</tspan> Lọc ở tầng SQL — khoảng giá · thương hiệu · tình trạng kinh doanh · tồn kho</text>
+  <text x="92" y="566" font-size="15.5" fill="#202124"><tspan font-weight="700">b.</tspan> Xếp hạng ngay trong SQL — tên ×2 + thương hiệu ×1 + mô tả ×1, rồi mới cắt</text>
+  <text x="92" y="592" font-size="15.5" fill="#202124"><tspan font-weight="700">c.</tspan> Chấm điểm lại bằng Python trên tập đã lọc:</text>
+  <text x="112" y="616" font-size="15" fill="#3C4043">bỏ dấu tiếng Việt · khớp cụm 2 từ · thưởng đúng loại sản phẩm +4.0</text>
+  <text x="112" y="640" font-size="15" fill="#3C4043">thưởng đúng danh mục +1.0 · loại bỏ món dưới 30% điểm của món đầu bảng</text>
+  <text x="92" y="672" font-size="15.5" font-weight="700" fill="#145C2A">→ Top 5 sản phẩm kèm điểm liên quan</text>
+
+  <line x1="520" y1="692" x2="520" y2="740" stroke="#5F6368" stroke-width="2.5" marker-end="url(#mui)"/>
+
+  <!-- D. Sinh cau tra loi -->
+  <rect x="70" y="742" width="900" height="174" rx="10" fill="#FFFFFF" stroke="#9334E6" stroke-width="2"/>
+  <path d="M70 752 a10 10 0 0 1 10 -10 h880 a10 10 0 0 1 10 10 v24 h-900 z" fill="#F3E8FD"/>
+  <text x="90" y="766" font-size="18" font-weight="700" fill="#6A1BB0">BƯỚC 3 — SINH CÂU TRẢ LỜI (chatbot.py)</text>
+  <rect x="730" y="748" width="226" height="22" rx="11" fill="#9334E6"/>
+  <text x="843" y="763" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="1">A + G · AUGMENTED GEN.</text>
+
+  <text x="92" y="806" font-size="15.5" fill="#202124"><tspan font-weight="700">Prompt</tspan> = chỉ dẫn vai trò tư vấn viên + <tspan font-weight="700" fill="#1E8E3E">5 sản phẩm vừa truy hồi</tspan> + lịch sử hội thoại</text>
+  <text x="92" y="832" font-size="15.5" fill="#202124"><tspan font-weight="700">Ràng buộc</tspan> — chỉ được giới thiệu sản phẩm nằm trong 5 món đó, không bịa thêm</text>
+  <text x="92" y="858" font-size="15.5" fill="#202124"><tspan font-weight="700">Gemini lần 2</tspan> trả JSON: câu trả lời + mã sản phẩm gợi ý kèm lý do</text>
+  <text x="92" y="888" font-size="14" fill="#80868B" font-style="italic">Thiếu hàng đúng tiêu chí thì phải nói rõ, ví dụ "giá 309.000đ, hơn mức bạn muốn khoảng 9.000đ"</text>
+
+  <line x1="520" y1="916" x2="520" y2="962" stroke="#5F6368" stroke-width="2.5" marker-end="url(#mui)"/>
+
+  <!-- E. Tra ve -->
+  <rect x="70" y="964" width="900" height="68" rx="10" fill="#E8F0FE" stroke="#1A73E8" stroke-width="2"/>
+  <text x="520" y="994" font-size="19" font-weight="700" fill="#174EA6" text-anchor="middle">TRẢ VỀ KHÁCH HÀNG</text>
+  <text x="520" y="1018" font-size="14.5" fill="#1A73E8" text-anchor="middle">câu trả lời bằng lời + thẻ sản phẩm bấm được (ảnh, giá, tồn kho)  ·  nhãn tiêu chí hệ thống đang hiểu</text>
+
+  <!-- Gemini lan 1 -->
+  <rect x="1046" y="280" width="524" height="98" rx="10" fill="#E8F0FE" stroke="#1A73E8" stroke-width="2"/>
+  <text x="1070" y="312" font-size="17" font-weight="700" fill="#174EA6">GEMINI API — lần gọi 1</text>
+  <text x="1070" y="338" font-size="14.5" fill="#1A73E8">Nhiệm vụ: trích xuất tiêu chí tìm kiếm</text>
+  <text x="1070" y="362" font-size="14.5" fill="#1A73E8">Đầu ra bị ép theo khuôn JSON cố định</text>
+  <line x1="970" y1="328" x2="1042" y2="328" stroke="#1A73E8" stroke-width="2.5" marker-end="url(#muiXanh)" marker-start="url(#muiXanh)"/>
+
+  <!-- MySQL -->
+  <rect x="1046" y="536" width="524" height="98" rx="10" fill="#FEF0E3" stroke="#E8710A" stroke-width="2"/>
+  <text x="1070" y="568" font-size="17" font-weight="700" fill="#A14D00">CƠ SỞ DỮ LIỆU — MySQL</text>
+  <text x="1070" y="594" font-size="14.5" fill="#C25E00">1.456 sản phẩm · 183 thương hiệu · 17 bảng</text>
+  <text x="1070" y="618" font-size="14.5" fill="#C25E00">Giá và tồn kho luôn lấy tươi theo từng câu hỏi</text>
+  <line x1="970" y1="584" x2="1042" y2="584" stroke="#E8710A" stroke-width="2.5" marker-end="url(#muiCam)" marker-start="url(#muiCam)"/>
+
+  <!-- Gemini lan 2 -->
+  <rect x="1046" y="780" width="524" height="98" rx="10" fill="#E8F0FE" stroke="#1A73E8" stroke-width="2"/>
+  <text x="1070" y="812" font-size="17" font-weight="700" fill="#174EA6">GEMINI API — lần gọi 2</text>
+  <text x="1070" y="838" font-size="14.5" fill="#1A73E8">Nhiệm vụ: viết lời tư vấn cho khách</text>
+  <text x="1070" y="862" font-size="14.5" fill="#1A73E8">Chỉ được dùng dữ liệu đưa vào ở Bước 3</text>
+  <line x1="970" y1="828" x2="1042" y2="828" stroke="#1A73E8" stroke-width="2.5" marker-end="url(#muiXanh)" marker-start="url(#muiXanh)"/>
+
+  <!-- Ghi chu du phong -->
+  <rect x="1046" y="936" width="524" height="96" rx="10" fill="#FFFFFF" stroke="#DADCE0" stroke-width="2"/>
+  <text x="1070" y="966" font-size="15" font-weight="700" fill="#5F6368">Cơ chế dự phòng</text>
+  <text x="1070" y="990" font-size="14" fill="#5F6368">Gemini lỗi, quá tải hoặc hết hạn mức → hệ thống</text>
+  <text x="1070" y="1012" font-size="14" fill="#5F6368">tự lùi về từ điển, chatbot vẫn tìm và trả lời được.</text>
+</svg>

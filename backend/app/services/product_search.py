@@ -25,6 +25,23 @@ DEFAULT_LIMIT = 5
 # Số dòng tối đa kéo từ DB về chấm điểm; đủ rộng để xếp hạng, đủ nhỏ để nhanh
 SQL_FETCH_LIMIT = 120
 MAX_TOKENS = 12
+# Mô tả chỉ đọc phần đầu: đủ để bắt thành phần, tránh quét cả đoạn dài vô ích
+MOTA_MAX_CHARS = 400
+# Một từ trúng trong mô tả đáng nửa điểm so với trúng trong tên sản phẩm
+DIEM_MOTA = 0.5
+# Thưởng cho sản phẩm thuộc đúng danh mục khách hỏi. Là ĐIỂM CỘNG chứ không
+# phải tiêu chí xếp trước: trước đây danh mục đè lên tất cả, nên khách hỏi
+# "kem trị nám" mà loại sản phẩm bị đoán nhầm là "kem dưỡng ẩm" thì mọi kem
+# dưỡng ẩm nhảy lên đầu, đẩy hết sản phẩm trị nám xuống dưới.
+DIEM_DUNG_DANH_MUC = 1.0
+# Thuong LON cho san pham co dung cum tu loai san pham trong TEN.
+# Day moi la tieu chi quan trong nhat: khach hoi serum ma tra ve sua rua mat
+# la tra loi SAI, khong phai tra loi kem. Phai manh hon tong diem cua mot
+# tieu chi phu nhu "da nhay cam" (3 tu = 3 diem).
+DIEM_DUNG_LOAI = 4.0
+# Món nào đạt dưới tỉ lệ này so với món đầu bảng thì loại hẳn: thà gợi ý ít mà
+# đúng còn hơn độn thêm hàng chẳng liên quan cho đủ số.
+TY_LE_DIEM_TOI_THIEU = 0.3
 
 def strip_accents(text):
     """'Dưỡng Ẩm' -> 'duong am'. Bỏ dấu để so khớp không phụ thuộc dấu.
@@ -129,7 +146,43 @@ def _escape_like(text):
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None, category_hint=None):
+# Bỏ qua tên hãng quá ngắn vì bỏ dấu xong nó trùng với từ tiếng Việt thường
+# gặp: "son này mắc quá" sẽ thành hãng MAC, "ZA" lọt vào giữa chữ khác.
+TEN_HANG_TOI_THIEU = 4
+_cache_hang = None
+
+
+def _bang_thuong_hieu():
+    """Danh sách (tên không dấu, tên gốc) đọc một lần rồi giữ lại."""
+    global _cache_hang
+    if _cache_hang is None:
+        ten = db.session.query(Brand.name).all()
+        _cache_hang = sorted(
+            ((strip_accents(n).lower(), n) for (n,) in ten
+             if n and len(n) >= TEN_HANG_TOI_THIEU),
+            key=lambda x: -len(x[0]),       # tên dài khớp trước: "Some By Mi" > "Mi"
+        )
+    return _cache_hang
+
+
+def nhan_dien_thuong_hieu(text):
+    """Tìm tên hãng khách nhắc trong câu, trả về tên gốc hoặc None.
+
+    Dùng cho nhánh dự phòng khi không gọi được Gemini: không có hàm này thì
+    câu "mua son hãng CLIO" chỉ còn tìm theo chữ "son" và lọt hàng khác vào.
+    """
+    try:
+        plain = strip_accents(text).lower()
+        for khong_dau, goc in _bang_thuong_hieu():
+            if re.search(rf"\b{re.escape(khong_dau)}\b", plain):
+                return goc
+    except Exception:       # noqa: BLE001 - thiếu CSDL thì coi như không nhận ra
+        pass
+    return None
+
+
+def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None,
+                    category_hint=None, brand_hint=None, type_phrase=None):
     """Trả về list (Product, score 0..1) xếp giảm dần theo độ liên quan.
 
     Mỗi lần gọi là một câu SELECT mới -> giá, tồn kho, sản phẩm mới luôn đúng.
@@ -143,6 +196,21 @@ def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None
     danh mục đó được xếp lên trước — KHÔNG loại bỏ sản phẩm khác, chỉ đổi thứ
     tự. Cần thiết vì khớp theo từ dễ nhầm: "Kem Chống Nắng ... Anti-Acnes
     Serum" có chữ "Serum" trong tên nên vẫn trúng khi khách hỏi serum.
+
+    brand_hint: tên thương hiệu khách nêu đích danh. Khác category_hint ở chỗ
+    đây là LỌC THẬT, không phải xếp hạng: khách hỏi "có hàng Innisfree không"
+    mà trả về hãng khác là trả lời sai, không phải trả lời kém.
+
+    type_phrase: cụm từ loại sản phẩm ("serum", "kem chống nắng"). Sản phẩm có
+    cụm này trong TÊN được thưởng đậm. Cần thiết vì cách chấm điểm theo số từ
+    khớp khiến tiêu chí dài lấn át tiêu chí quan trọng: "da nhạy cảm" góp 3 từ,
+    "serum" chỉ 1, nên sữa rửa mặt cho da nhạy cảm từng thắng cả serum thật.
+    Dựa vào TÊN chứ không chỉ danh mục, vì danh mục gắn rất thưa (chỉ 40/1456
+    sản phẩm được gắn danh mục "Serum").
+
+    Phạm vi tìm gồm cả MÔ TẢ sản phẩm, nhưng mô tả tính điểm thấp hơn tên.
+    Thành phần như "vitamin C" hay ràng buộc "không cồn" hầu như chỉ nằm trong
+    mô tả; nếu bỏ qua cột này thì mọi câu hỏi về thành phần đều tìm hụt.
     """
     words = tokens(query)[:MAX_TOKENS]
     min_price, max_price = budget if budget is not None else parse_budget(query)
@@ -159,6 +227,8 @@ def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None
         stmt = stmt.filter(Product.price <= max_price)
     if in_stock_only:
         stmt = stmt.filter(Product.stock > 0)
+    if brand_hint:
+        stmt = stmt.filter(Brand.name.ilike("%%%s%%" % _escape_like(brand_hint), escape="\\"))
 
     if words:
         patterns = [f"%{_escape_like(w)}%" for w in words]
@@ -171,6 +241,7 @@ def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None
             or_(
                 *[Product.name.ilike(p, escape="\\") for p in patterns],
                 *[Brand.name.ilike(p, escape="\\") for p in patterns],
+                *[Product.description.ilike(p, escape="\\") for p in patterns],
                 Product.product_id.in_(in_category),
             )
         )
@@ -178,11 +249,16 @@ def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None
         # Âm tiết tiếng Việt rất phổ biến ("da", "dưỡng", "ẩm") nên một từ khóa
         # có thể khớp hàng trăm sản phẩm; nếu xếp theo độ phổ biến trước thì
         # sản phẩm mới (0 đánh giá) bị LIMIT cắt mất dù khớp đủ mọi từ khóa.
+        # Ten 2 diem > thuong hieu 1 diem > mo ta 1 diem: mot tu trung trong ten
+        # noi len nhieu hon la trung o giua doan mo ta dai.
         relevance = sum(
             (case((Product.name.ilike(p, escape="\\"), 2), else_=0) for p in patterns),
             literal(0),
         ) + sum(
             (case((Brand.name.ilike(p, escape="\\"), 1), else_=0) for p in patterns),
+            literal(0),
+        ) + sum(
+            (case((Product.description.ilike(p, escape="\\"), 1), else_=0) for p in patterns),
             literal(0),
         )
         ordering = (relevance.desc(), (Product.stock > 0).desc(), Product.review_count.desc())
@@ -202,6 +278,7 @@ def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None
         return [(p, 1.0) for p in rows[:limit]]
 
     hint = {c.lower() for c in (category_hint or ())}
+    cum_loai = strip_accents(type_phrase).lower() if type_phrase else None
     q_set, q_bigrams = set(words), _bigrams(words)
     max_score = len(q_set) + 2 * len(q_bigrams)
 
@@ -212,19 +289,41 @@ def find_candidates(query, limit=DEFAULT_LIMIT, in_stock_only=False, budget=None
 
     scored = []
     for p in rows:
-        text = " ".join(
+        # Phần CHÍNH: tên, thương hiệu, danh mục. Trúng ở đây tính 1 điểm/từ.
+        chinh = " ".join(
             [p.name, p.brand.name if p.brand else "", " ".join(c.name for c in p.categories)]
         ).lower()
-        words_p = tokens(text)           # giữ thứ tự để bigram có nghĩa
-        hits = q_set & set(words_p)
-        if len(hits) < min_hits:
+        words_chinh = tokens(chinh)      # giữ thứ tự để bigram có nghĩa
+        hit_chinh = q_set & set(words_chinh)
+
+        # Phần MÔ TẢ: chỉ tính nửa điểm cho từ KHÔNG trúng ở phần chính.
+        # Thành phần ("vitamin C") và ràng buộc ("không cồn") hầu như chỉ nằm
+        # trong mô tả, nhưng mô tả dài nên dễ trùng ngẫu nhiên — vì vậy nhẹ hơn.
+        hit_mota = set()
+        if p.description:
+            hit_mota = (q_set & set(tokens(p.description[:MOTA_MAX_CHARS]))) - hit_chinh
+
+        # Ngưỡng tối thiểu vẫn tính trên phần chính để không nới lỏng bộ lọc
+        if len(hit_chinh) < min_hits and not (hit_chinh and hit_mota):
             continue
-        score = len(hits) + 2 * len(q_bigrams & _bigrams(words_p))
+
+        score = len(hit_chinh) + DIEM_MOTA * len(hit_mota) + 2 * len(q_bigrams & _bigrams(words_chinh))
         if score:
-            in_hint = bool(hint) and any(c.name.lower() in hint for c in p.categories)
-            scored.append((in_hint, score, p.stock > 0, p.review_count, p))
+            if hint and any(c.name.lower() in hint for c in p.categories):
+                score += DIEM_DUNG_DANH_MUC
+            if cum_loai and cum_loai in strip_accents(p.name).lower():
+                score += DIEM_DUNG_LOAI
+            scored.append((score, p.stock > 0, p.review_count, p))
 
     if not scored:
         return []
-    scored.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
-    return [(p, round(s / max_score, 4)) for _, s, _, _, p in scored[:limit]]
+    scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+
+    # Bỏ những món điểm thấp hơn hẳn món đầu bảng. Thiếu bước này thì khi kho
+    # không đủ hàng khớp, danh sách bị độn cho đủ 5 chỗ: hỏi "son CLIO" mà cửa
+    # hàng chỉ có 4 thỏi son CLIO thì chỗ thứ 5 rơi vào chì kẻ viền môi.
+    nguong = scored[0][0] * TY_LE_DIEM_TOI_THIEU
+    scored = [x for x in scored if x[0] >= nguong]
+
+    max_score += DIEM_DUNG_DANH_MUC + (DIEM_DUNG_LOAI if cum_loai else 0)
+    return [(p, round(s / max_score, 4)) for s, _, _, p in scored[:limit]]
